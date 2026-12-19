@@ -1,0 +1,51 @@
+# Changelog
+
+The changes in each released version of this library, the most recent first. Each version also has a release page on
+GitHub, with how to get the files and how to verify them.
+
+## 0.1.2 - 2026-12-19
+
+- New builder option `anomalyReports(boolean)`, off by default. The server then logs one line on the logger
+  `com.monindo.protocol.modbus.anomaly` for each anomaly in the malformed requests of a client. It logs the same
+  anomaly again at most once an hour, and at most 10 lines a minute.
+- A report covers a request that does not decode or has bytes after its end. It also covers an MBAP header with another
+  protocol id, or one that the server cannot read.
+- With reports, the server answers the request or closes the connection as it does without them. The diagnostic event
+  gives the report id.
+- The new guide "Report a protocol anomaly" and a GitHub issue form help you send a report.
+- Security: a report holds the request. It removes file record contents, device-specific data and the address of the
+  client. Register addresses and values stay.
+- Security: an unexpected exception in a decoder now also gives a `MALFORMED_FRAME` event. Its report asks you to send it
+  privately, not in a public issue.
+- Breaking, from modbus-common 0.1.2: it removes `RegisterConversions` and `RegisterByteOrder`, and `WordOrder` has new
+  constants. A data model that uses them does not compile.
+- API documentation: `ModbusServer` describes its closed defaults, its lifecycle, the order of its checks, its policies
+  and its threads. `ModbusDataModel` tells what the server checks before each call.
+- API documentation: each method gives its ranges and exceptions. The examples compile with the tests. Links to the
+  types of modbus-common go to javadoc.io. The footer names the AGPL licence.
+- Security: GitHub no longer builds the files for Maven Central and no longer records their build provenance. The
+  repository has no GitHub workflow now.
+- A new `CHANGELOG.md` lists the changes of each version. The README links to it.
+- Build: `mvn -B install` now also makes the API documentation. A missing or broken documentation comment fails the
+  build.
+
+## 0.1.1 - 2026-12-16
+
+- No change to the code or the tests. The server behaves as in 0.1.0.
+- Maven Central has the library. Add `com.monindo.protocol:modbus-server:0.1.1` to your build. It brings modbus-common
+  0.1.1 with it.
+- The POM gives the project page and the developer, as Maven Central requires.
+- The README shows the dependency for Maven and for Gradle.
+- A GitHub workflow builds and tests the release tag on Java 21, and makes the files for Maven Central. GitHub records
+  the build provenance of each jar.
+
+## 0.1.0 - 2026-12-16
+
+- First public release.
+- Modbus TCP, Modbus/TCP Security with roles, and RTU or ASCII.
+- An in-memory data model, or a data model of your own.
+- Diagnostics (function 08) and the event log.
+- A simulator that you can run from the command line.
+- Strict by default. Opt-in tolerances accept known faults of clients, and the log line names the builder flag to add.
+- Security: the server is closed by default. It admits no client and accepts no write until the application allows them.
+  The rate limit applies to each connection.

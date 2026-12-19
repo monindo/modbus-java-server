@@ -39,6 +39,7 @@ mode, request policy, data model.
 | `units` | every unit id on TCP |
 | `serialLineFunctions` | with serial frames only |
 | `frameSilence`, `asciiCharacterTimeout`, `reopenDelay` | 50 ms, 1 s, 1 s |
+| `anomalyReports` | off; see [Report a protocol anomaly](report-a-protocol-anomaly.md) |
 
 ## Tolerances
 

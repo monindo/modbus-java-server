@@ -9,6 +9,7 @@ import com.monindo.protocol.modbus.serial.SerialSettings;
 import com.monindo.protocol.modbus.serial.SocketSerialChannel;
 import com.monindo.protocol.modbus.tls.ModbusTls;
 import com.monindo.protocol.modbus.transport.CertificateRole;
+import com.monindo.protocol.modbus.transport.AnomalyReports;
 import com.monindo.protocol.modbus.transport.Events;
 import com.monindo.protocol.modbus.transport.MbapStream;
 import java.io.IOException;
@@ -182,8 +183,6 @@ final class TcpListener implements AutoCloseable {
             } else {
                 serveSerialFrames(session, socket);
             }
-        } catch (DecodeException e) {
-            events.emit(DiagnosticEvent.Type.MALFORMED_FRAME, name, e.getMessage());
         } catch (IOException e) {
             events.emit(DiagnosticEvent.Type.DISCONNECTED, name, e.getClass().getSimpleName());
         } catch (RuntimeException e) {
@@ -221,58 +220,69 @@ final class TcpListener implements AutoCloseable {
         Processor.Source source = new Processor.Source(Optional.of(session.peer), name, role, diagnostics,
                 delimiter -> {
                     throw new IllegalArgumentException("no ASCII line");
-                });
+                }, settings.tls() == null ? "tcp" : "tls");
         MbapStream stream = new MbapStream(socket, settings.idleTimeout(), settings.receiveTimeout());
         OutputStream out = socket.getOutputStream();
         long windowStart = System.nanoTime();
         int inWindow = 0;
-        for (Mbap.Frame frame = stream.next(); frame != null && running; frame = stream.next()) {
-            session.lastActivity = System.nanoTime();
-            if (frame.header().protocolId() != Mbap.PROTOCOL_ID) {
-                if (!settings.anyProtocolId()) {
-                    events.rejected(DiagnosticEvent.Type.MALFORMED_FRAME, name,
-                            "protocol id is not 0: request discarded", ServerTolerance.PROTOCOL_ID);
-                    continue;
-                }
-                events.tolerated(name, "protocol id is not 0", ServerTolerance.PROTOCOL_ID);
-            }
-            if (session.lastActivity - windowStart >= 1_000_000_000L) {
-                windowStart = session.lastActivity;
-                inWindow = 0;
-            }
-            byte[] pdu = frame.pdu().toByteArray();
-            UnitId unit = frame.header().unitId();
-            byte[] response;
-            session.busy = true;
-            try {
-                if (++inWindow > settings.maxRequestsPerSecond()) {
-                    events.emit(DiagnosticEvent.Type.RATE_LIMITED, name, "too many requests per second [refused by a limit. Set it with .maxRequestsPerSecond(...) on the builder]");
-                    response = busy(pdu, 6);
-                } else if (!settings.units().isEmpty() && !settings.units().contains(unit)) {
-                    events.exception(0x0B);
-                    response = busy(pdu, 0x0B);
-                } else if (!working.tryAcquire()) {
-                    events.emit(DiagnosticEvent.Type.OVERLOAD, name, "too many requests at the same time [refused by a limit. Set it with .maxConcurrentRequests(...) on the builder]");
-                    response = busy(pdu, 6);
-                } else {
-                    try {
-                        response = processor.handle(source, unit, pdu, false);
-                    } finally {
-                        working.release();
+        try {
+            for (Mbap.Frame frame = stream.next(); frame != null && running; frame = stream.next()) {
+                session.lastActivity = System.nanoTime();
+                if (frame.header().protocolId() != Mbap.PROTOCOL_ID) {
+                    if (!settings.anyProtocolId()) {
+                        Mbap.Frame refused = frame;
+                        events.anomaly(DiagnosticEvent.Type.MALFORMED_FRAME, name,
+                                "protocol id is not 0: request discarded", ServerTolerance.PROTOCOL_ID,
+                                () -> Processor.evidence(source, AnomalyReports.Stage.MBAP, refused.header().unitId(),
+                                        null, List.of(), AnomalyReports.received(refused)));
+                        continue;
                     }
+                    events.tolerated(name, "protocol id is not 0", ServerTolerance.PROTOCOL_ID);
                 }
-                if (response.length > 0) {
-                    ScheduledFuture<?> watchdog = watchdog(session.socket, settings.writeTimeout());
-                    try {
-                        out.write(Mbap.encode(frame.header().transactionId(), unit, response));
-                        out.flush();
-                    } finally {
-                        watchdog.cancel(false);
+                if (session.lastActivity - windowStart >= 1_000_000_000L) {
+                    windowStart = session.lastActivity;
+                    inWindow = 0;
+                }
+                byte[] pdu = frame.pdu().toByteArray();
+                UnitId unit = frame.header().unitId();
+                byte[] response;
+                session.busy = true;
+                try {
+                    if (++inWindow > settings.maxRequestsPerSecond()) {
+                        events.emit(DiagnosticEvent.Type.RATE_LIMITED, name, "too many requests per second [refused by a limit. Set it with .maxRequestsPerSecond(...) on the builder]");
+                        response = busy(pdu, 6);
+                    } else if (!settings.units().isEmpty() && !settings.units().contains(unit)) {
+                        events.exception(0x0B);
+                        response = busy(pdu, 0x0B);
+                    } else if (!working.tryAcquire()) {
+                        events.emit(DiagnosticEvent.Type.OVERLOAD, name, "too many requests at the same time [refused by a limit. Set it with .maxConcurrentRequests(...) on the builder]");
+                        response = busy(pdu, 6);
+                    } else {
+                        try {
+                            response = processor.handle(source, unit, pdu, false);
+                        } finally {
+                            working.release();
+                        }
                     }
+                    if (response.length > 0) {
+                        ScheduledFuture<?> watchdog = watchdog(session.socket, settings.writeTimeout());
+                        try {
+                            out.write(Mbap.encode(frame.header().transactionId(), unit, response));
+                            out.flush();
+                        } finally {
+                            watchdog.cancel(false);
+                        }
+                    }
+                } finally {
+                    session.busy = false;
                 }
-            } finally {
-                session.busy = false;
             }
+        } catch (DecodeException e) {
+            // A length that cannot be: the stream is out of step and the session ends.
+            events.anomaly(DiagnosticEvent.Type.MALFORMED_FRAME, name, e.getMessage(), null,
+                    () -> Processor.evidence(source, AnomalyReports.Stage.MBAP, new UnitId(stream.header()[6] & 0xFF),
+                            e.reason(), List.of(), new AnomalyReports.Frame(true, true, stream.header())));
+            return;
         }
         events.emit(DiagnosticEvent.Type.DISCONNECTED, name, "connection closed");
     }

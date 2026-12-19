@@ -2,6 +2,7 @@ package com.monindo.protocol.modbus.server.docs;
 
 import com.monindo.protocol.modbus.docs.DocChecks;
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -45,5 +46,20 @@ class DocsConsistencyTest {
     @Test
     void publicDocumentsStayPublic() throws IOException {
         DocChecks.publicDocumentsStayPublic();
+    }
+
+    @Test
+    void changelogIsCurrent() throws IOException {
+        DocChecks.changelogIsCurrent();
+    }
+
+    @Test
+    void javadocSnippetsAreTested() throws IOException {
+        DocChecks.javadocSnippetsAreTested();
+    }
+
+    @Test
+    void javadocLinkToCommonIsCurrent() throws IOException, URISyntaxException {
+        DocChecks.javadocLinkToCommonIsCurrent();
     }
 }

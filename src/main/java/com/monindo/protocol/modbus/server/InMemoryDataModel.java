@@ -8,7 +8,16 @@ import java.util.Arrays;
 import java.util.SortedMap;
 import java.util.TreeMap;
 
-/** Four tables in memory, for simulation and tests. Each operation is atomic. */
+/**
+ * A data model with four tables in memory, for simulations and tests. Each table has the same size and starts at
+ * zero. Each operation is atomic, also function 22 and 23. A client can write coils and holding registers, if the
+ * write policy permits it; the application sets the discrete inputs and the input registers.
+ *
+ * {@snippet class=JavadocSnippetsTest region=in-memory}
+ *
+ * <p>An address outside a table gets exception 02 (illegal data address). The optional functions other than the
+ * device identification answer exception 01.
+ */
 public final class InMemoryDataModel implements ModbusDataModel {
 
     private final boolean[] coils;
@@ -18,9 +27,10 @@ public final class InMemoryDataModel implements ModbusDataModel {
     private final SortedMap<Integer, DataBytes> identification = new TreeMap<>();
 
     /**
-     * Creates zeroed tables.
+     * Creates the four tables, filled with zeros.
      *
-     * @param size the number of items of each table, 1 to 65536
+     * @param size the number of items of each table, 1 to 65536: addresses 0 to {@code size - 1}
+     * @throws IllegalArgumentException if the size is out of range
      */
     public InMemoryDataModel(int size) {
         if (size < 1 || size > 0x10000) {
@@ -33,10 +43,12 @@ public final class InMemoryDataModel implements ModbusDataModel {
     }
 
     /**
-     * Sets one identification object.
+     * Sets one identification object, for function 43 / 14. Set at least objects 0, 1 and 2: the vendor name, the
+     * product code and the revision, in ASCII.
      *
      * @param objectId 0 to 255
      * @param value    the value
+     * @throws IllegalArgumentException if the object id is out of range
      */
     public synchronized void setIdentification(int objectId, DataBytes value) {
         if (objectId < 0 || objectId > 0xFF) {
@@ -46,20 +58,23 @@ public final class InMemoryDataModel implements ModbusDataModel {
     }
 
     /**
-     * Sets a discrete input.
+     * Sets one discrete input.
      *
-     * @param address the input
-     * @param on      the state
+     * @param address the address of the input, 0 to {@code size - 1}
+     * @param on      the new state
+     * @throws IndexOutOfBoundsException if the address is not in the table
      */
     public synchronized void setDiscreteInput(int address, boolean on) {
         discreteInputs[address] = on;
     }
 
     /**
-     * Sets an input register.
+     * Sets one input register.
      *
-     * @param address the register
-     * @param value   0 to 65535
+     * @param address the address of the register, 0 to {@code size - 1}
+     * @param value   the new value, 0 to 65535
+     * @throws IllegalArgumentException  if the value is out of range
+     * @throws IndexOutOfBoundsException if the address is not in the table
      */
     public synchronized void setInputRegister(int address, int value) {
         inputRegisters[address] = RegisterValues.of(value).get(0);

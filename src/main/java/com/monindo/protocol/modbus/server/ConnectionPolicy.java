@@ -3,20 +3,33 @@ package com.monindo.protocol.modbus.server;
 import java.net.InetAddress;
 import java.util.Set;
 
-/** Decides which clients can connect. */
+/**
+ * Decides which clients can connect to a TCP server, from their IP address. A refused connection closes at once and
+ * gives the event {@code CONNECTION_REJECTED}. The default refuses each client.
+ *
+ * {@snippet :
+ * ConnectionPolicy plant = ConnectionPolicy.subnet(InetAddress.getByName("192.0.2.0"), 24);   // 192.0.2.0 to .255
+ * }
+ *
+ * <p>The server calls the policy on its accept thread: keep it short. If the policy throws an exception, the server
+ * refuses the connection.
+ *
+ * <p>An IP address is easy to forge on some networks. To authenticate clients, use Modbus/TCP Security: each client
+ * then needs a certificate.
+ */
 @FunctionalInterface
 public interface ConnectionPolicy {
 
     /**
-     * Decides.
+     * Decides on one connection.
      *
-     * @param peer the address of the client
+     * @param peer the IP address of the client
      * @return {@code true} to accept it
      */
     boolean accepts(InetAddress peer);
 
     /**
-     * Accepts nobody. It is the default.
+     * Accepts no client. It is the default.
      *
      * @return the policy
      */
@@ -34,10 +47,11 @@ public interface ConnectionPolicy {
     }
 
     /**
-     * Accepts the listed addresses.
+     * Accepts the listed addresses only.
      *
-     * @param addresses the addresses
+     * @param addresses the IP addresses of the clients
      * @return the policy
+     * @throws IllegalArgumentException if an address is listed twice
      */
     static ConnectionPolicy allow(InetAddress... addresses) {
         Set<InetAddress> permitted = Set.of(addresses);
@@ -45,11 +59,12 @@ public interface ConnectionPolicy {
     }
 
     /**
-     * Accepts the addresses of a network.
+     * Accepts the addresses of one network. An IPv4 network accepts no IPv6 client, and the reverse.
      *
      * @param network      an address of the network
-     * @param prefixLength the number of leading bits that must agree
+     * @param prefixLength the number of leading bits that must agree: 0 to 32 for IPv4, 0 to 128 for IPv6
      * @return the policy
+     * @throws IllegalArgumentException if the prefix length is out of range
      */
     static ConnectionPolicy subnet(InetAddress network, int prefixLength) {
         byte[] expected = network.getAddress();

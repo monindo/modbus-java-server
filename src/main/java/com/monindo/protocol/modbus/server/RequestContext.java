@@ -7,9 +7,12 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Who asks for what.
+ * Who asks for what: the request that a policy decides on, and that the data model serves.
  *
- * @param peer     the address of the client, empty on a serial line
+ * <p>For function 23, the address and the quantity are those of the write. For a function without an address, such
+ * as 07 or 17, the address is -1 and the quantity is 0.
+ *
+ * @param peer     the IP address of the client, empty on a serial line
  * @param unit     the unit that the request names
  * @param function the function code
  * @param address  the first item that the request changes, or else reads; -1 if the function has none
@@ -20,7 +23,7 @@ public record RequestContext(Optional<InetAddress> peer, UnitId unit, FunctionCo
         int quantity, Optional<String> role) {
 
     /**
-     * Validates the content.
+     * Creates a context.
      *
      * @param peer     the client
      * @param unit     the unit
@@ -28,6 +31,7 @@ public record RequestContext(Optional<InetAddress> peer, UnitId unit, FunctionCo
      * @param address  the address
      * @param quantity the quantity
      * @param role     the role
+     * @throws NullPointerException if an argument is {@code null}
      */
     public RequestContext {
         Objects.requireNonNull(peer, "peer");

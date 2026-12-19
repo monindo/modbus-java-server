@@ -41,7 +41,7 @@ class ProcessorFuzzProperties {
             Processor processor = new Processor(data, RequestPolicy.allowAll(), RequestPolicy.denyAll(),
                     RequestPolicy.denyAll(), true, java.util.Set.of(), events);
             Processor.Source source = new Processor.Source(Optional.empty(), "fuzz", Optional.empty(),
-                    new Diagnostics(), delimiter -> { });
+                    new Diagnostics(), delimiter -> { }, "rtu");
             byte[] response = processor.handle(source, new UnitId(1), pdu, broadcast);
             if (broadcast) {
                 assertThat(response).isEmpty();

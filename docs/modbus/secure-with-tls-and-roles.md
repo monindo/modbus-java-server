@@ -17,6 +17,7 @@ authority of the clients. Each client certificate can carry a role.
            .connections(ConnectionPolicy.allowAll())
            .reads(RequestPolicy.roles("Operator", "Viewer"))
            .writes(RequestPolicy.roles("Operator"))
+           .anomalyReports(true)
            .build();
    ```
 

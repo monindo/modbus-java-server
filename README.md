@@ -1,5 +1,9 @@
 # modbus-java-server
 
+[![Maven Central](https://img.shields.io/maven-central/v/com.monindo.protocol/modbus-server?label=Maven%20Central)](https://central.sonatype.com/artifact/com.monindo.protocol/modbus-server)
+[![Licence](https://img.shields.io/github/license/monindo/modbus-java-server)](LICENSE)
+[![Java 21](https://img.shields.io/badge/Java-21%2B-orange)](https://openjdk.org/projects/jdk/21/)
+
 A Modbus server (slave) library for Java applications that give their data to Modbus clients. It serves Modbus TCP,
 Modbus/TCP Security, and RTU or ASCII on a serial line. It is part of the
 [Monindo protocol libraries](#monindo-protocol-libraries).
@@ -44,14 +48,14 @@ Maven Central has the library. Add it to the `pom.xml` of your project:
 <dependency>
     <groupId>com.monindo.protocol</groupId>
     <artifactId>modbus-server</artifactId>
-    <version>0.1.1</version>
+    <version>0.1.2</version>
 </dependency>
 ```
 
 With Gradle:
 
 ```kotlin
-implementation("com.monindo.protocol:modbus-server:0.1.1")
+implementation("com.monindo.protocol:modbus-server:0.1.2")
 ```
 
 The server brings modbus-common with it.
@@ -65,6 +69,7 @@ InMemoryDataModel data = new InMemoryDataModel(1000);
 InetAddress address = InetAddress.getByName("192.0.2.10");
 try (ModbusServer server = ModbusServer.tcp(address, data)
         .connections(ConnectionPolicy.allow(InetAddress.getByName("192.0.2.20")))
+        .anomalyReports(true)
         .build()) {
     server.start();
     Thread.currentThread().join();
@@ -81,9 +86,11 @@ This server admits one client and refuses its writes. Continue with [Serve your 
 | Use Modbus/TCP Security and roles | [Secure a server with TLS and roles](docs/modbus/secure-with-tls-and-roles.md) |
 | Test a client without a device | [Run the simulator](docs/modbus/run-the-simulator.md) |
 | Accept the fault of a client | [Accept a faulty client](docs/modbus/accept-a-faulty-client.md) |
+| Send a protocol anomaly to the maintainers | [Report a protocol anomaly](docs/modbus/report-a-protocol-anomaly.md) |
 | Look up settings, policies and functions | [Server reference](docs/modbus/server-reference.md) |
 | See the tested clients | [Compatibility](docs/modbus/compatibility.md) |
 | See every page | [Documentation](docs/README.md) |
+| See what changed in each version | [Changelog](CHANGELOG.md) |
 
 ## Tested with
 

@@ -26,6 +26,7 @@ This guide shows how to serve the data of your application.
    ```java
    ModbusServer server = ModbusServer.tcp(InetAddress.getByName("192.0.2.10"), new Tank())
            .connections(ConnectionPolicy.subnet(InetAddress.getByName("192.0.2.0"), 24))
+           .anomalyReports(true)
            .build();
    ```
 

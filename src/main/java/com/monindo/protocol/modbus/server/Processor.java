@@ -14,6 +14,7 @@ import com.monindo.protocol.modbus.codec.ModbusRequest;
 import com.monindo.protocol.modbus.codec.ModbusResponse;
 import com.monindo.protocol.modbus.codec.Padding;
 import com.monindo.protocol.modbus.codec.PduCodec;
+import com.monindo.protocol.modbus.transport.AnomalyReports;
 import com.monindo.protocol.modbus.transport.Events;
 import java.net.InetAddress;
 import java.util.ArrayList;
@@ -49,9 +50,21 @@ final class Processor {
         this.trailingBytes = tolerances.contains(ServerTolerance.TRAILING_BYTES);
     }
 
-    /** Where a request comes from. */
+    /**
+     * Where a request comes from.
+     *
+     * @param transport for anomaly reports: {@code tcp}, {@code tls}, {@code rtu} or {@code ascii}
+     */
     record Source(Optional<InetAddress> peer, String name, Optional<String> role, Diagnostics diagnostics,
-            IntConsumer asciiDelimiter) {
+            IntConsumer asciiDelimiter, String transport) {
+    }
+
+    /** The evidence of an anomaly in a request: the frame received, and what the source tells of its peer. */
+    static AnomalyReports.Evidence evidence(Source source, AnomalyReports.Stage stage, UnitId unit,
+            DecodeException.Reason reason, List<String> stack, AnomalyReports.Frame frame) {
+        return new AnomalyReports.Evidence(stage, source.transport(),
+                AnomalyReports.address(source.peer().map(InetAddress::getHostAddress).orElse(null), -1),
+                unit.value(), reason, stack, List.of(frame));
     }
 
     /**
@@ -69,14 +82,16 @@ final class Processor {
             events.tolerated(source.name(), "bytes after the end of the request", ServerTolerance.TRAILING_BYTES);
         }
         try {
-            request = PduCodec.decodeRequest(padded && trailingBytes ? trimmed : pdu);
+            byte[] used = padded && trailingBytes ? trimmed : pdu;
+            request = events.decoding(() -> PduCodec.decodeRequest(used), source.name(), e -> evidence(source,
+                    AnomalyReports.Stage.PDU, unit, null, AnomalyReports.libraryFrames(e),
+                    new AnomalyReports.Frame(true, false, pdu)));
         } catch (DecodeException e) {
-            if (padded && !trailingBytes && decodes(trimmed)) {
-                events.rejected(DiagnosticEvent.Type.MALFORMED_FRAME, source.name(), e.getMessage(),
-                        ServerTolerance.TRAILING_BYTES);
-            } else {
-                events.emit(DiagnosticEvent.Type.MALFORMED_FRAME, source.name(), e.getMessage());
-            }
+            boolean paddingIsTheFault = padded && !trailingBytes && decodes(trimmed);
+            events.anomaly(DiagnosticEvent.Type.MALFORMED_FRAME, source.name(), e.getMessage(),
+                    paddingIsTheFault ? ServerTolerance.TRAILING_BYTES : null, () -> evidence(source,
+                            AnomalyReports.Stage.PDU, unit, e.reason(), List.of(),
+                            new AnomalyReports.Frame(true, false, pdu)));
             return refuse(source, pdu, e.exceptionCode().orElse(ExceptionCode.ILLEGAL_DATA_VALUE), broadcast);
         }
         if (diagnostics.listenOnly() && !(request instanceof ModbusRequest.Diagnostics d

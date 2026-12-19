@@ -20,6 +20,7 @@ modbus MALFORMED_FRAME 10.0.0.9: protocol id is not 0: request discarded [refuse
 ModbusServer server = ModbusServer.tcp(address, model)
         .connections(peer -> peer.isLoopbackAddress())
         .tolerate(ServerTolerance.PROTOCOL_ID)
+        .anomalyReports(true)
         .build();
 ```
 

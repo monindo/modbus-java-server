@@ -13,6 +13,7 @@ import com.monindo.protocol.modbus.transport.SerialLink;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -41,7 +42,8 @@ final class SerialSession {
         this.diagnostics = diagnostics;
         this.link = new SerialLink(channel, mode, settings, RtuDecoder.Direction.REQUEST, silence, asciiGap, events);
         this.source = new Processor.Source(peer, peer.map(InetAddress::getHostAddress).orElse("serial"),
-                Optional.empty(), diagnostics, delimiter -> pendingDelimiter = AsciiDecoder.requireDelimiter(delimiter));
+                Optional.empty(), diagnostics, delimiter -> pendingDelimiter = AsciiDecoder.requireDelimiter(delimiter),
+                mode.name().toLowerCase(Locale.ROOT));
     }
 
     /**
