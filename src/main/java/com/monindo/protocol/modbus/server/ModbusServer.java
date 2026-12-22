@@ -193,7 +193,8 @@ public final class ModbusServer implements AutoCloseable {
             try {
                 listener = TcpListener.open(new TcpListener.Settings(settings.address, settings.tls, settings.framing,
                     settings.connections, settings.maxConnections, settings.maxPerPeer, settings.evictIdle,
-                    settings.idleTimeout, settings.receiveTimeout, settings.writeTimeout,
+                    settings.idleTimeout, settings.receiveTimeout, settings.writeTimeout, settings.frameSilence,
+                    settings.asciiGap,
                     settings.maxConcurrentRequests, settings.maxRequestsPerSecond, Set.copyOf(settings.units),
                     settings.tolerances.contains(ServerTolerance.PROTOCOL_ID)),
                     processor, events, scheduler);
@@ -263,7 +264,8 @@ public final class ModbusServer implements AutoCloseable {
                     events.emit(DiagnosticEvent.Type.RECONNECTED, "serial", "line open again");
                 }
                 new SerialSession(channel, settings.mode, settings.line, settings.frameSilence, settings.asciiGap,
-                        Set.copyOf(settings.units), processor, diagnostics, Optional.empty(), events)
+                        Set.copyOf(settings.units), processor, diagnostics, Optional.empty(), events,
+                        SerialSession.Admission.NONE)
                         .run(() -> running, Duration.ZERO);
             } catch (IOException | RuntimeException e) {
                 if (running) {
@@ -605,8 +607,8 @@ public final class ModbusServer implements AutoCloseable {
         }
 
         /**
-         * Sets the silence that ends an incomplete RTU frame on a serial line. The server never uses less than the
-         * inter-frame delay of the line settings. Default 50 ms.
+         * Sets the silence that ends an incomplete RTU frame, on a serial line and in serial frames over TCP. The
+         * server never uses less than the inter-frame delay of the line settings. Default 50 ms.
          *
          * @param silence 1 ms to 24 h
          * @return this builder
@@ -618,7 +620,8 @@ public final class ModbusServer implements AutoCloseable {
         }
 
         /**
-         * Sets the longest time between two characters of an ASCII frame on a serial line. Default 1 s.
+         * Sets the longest time between two characters of an ASCII frame, on a serial line and in serial frames over
+         * TCP. Default 1 s.
          *
          * @param gap 1 ms to 24 h
          * @return this builder

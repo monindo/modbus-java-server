@@ -3,6 +3,24 @@
 The changes in each released version of this library, the most recent first. Each version also has a release page on
 GitHub, with how to get the files and how to verify them.
 
+## 0.1.3 - 2026-12-22
+
+- Security: for function 23, the read policy now sees the range that is read. Before, a client could read addresses that
+  the policy refused.
+- Security: the write policy and the data model of function 23 still see the range that is written.
+- Security: serial frames over TCP now keep the limits on request rate, concurrent requests and write time. Before, the
+  server did not apply them.
+- Serial frames over TCP now use `frameSilence` and `asciiGap` of the builder.
+- Security: an active session with serial frames over TCP now counts as active when the server chooses an idle session
+  to close.
+- Each bad serial frame now counts once in the communication error counter of function 08.
+- After `close()`, your `DiagnosticListener` still gets the waiting events. The library no longer interrupts it.
+- A second `ModbusTls` build now fails with `IllegalStateException`. Call `identity(...)` again before you build again.
+- The issue form for protocol anomalies also accepts a probe report of the `modbus` command-line tool.
+- The library is now published in the Maven repository https://maven.monindo.com. Add this repository to your build.
+- The README links to the API documentation and the SBOM, and tells how to verify a file.
+- The README announces a commercial licence, available from February 2027. This release is under AGPL-3.0-only.
+
 ## 0.1.2 - 2026-12-19
 
 - New builder option `anomalyReports(boolean)`, off by default. The server then logs one line on the logger

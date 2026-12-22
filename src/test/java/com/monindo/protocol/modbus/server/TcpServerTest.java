@@ -363,6 +363,132 @@ class TcpServerTest {
         }
     }
 
+    private static byte[] rtu(int unit, String pdu) {
+        return RtuFramer.encode(new UnitId(unit), HexFormat.of().parseHex(pdu));
+    }
+
+    /** Sends one RTU request to unit 3 and checks the answer, byte for byte. */
+    private static void exchangeRtu(Peer gateway, String request, String response) throws IOException {
+        gateway.write(rtu(3, request));
+        byte[] expected = rtu(3, response);
+        assertThat(gateway.socket.getInputStream().readNBytes(expected.length)).isEqualTo(expected);
+    }
+
+    private ModbusServer.Builder gateway(ModbusDataModel model) {
+        return open(model).serialFramesOverTcp(SerialMode.RTU).units(new UnitId(3));
+    }
+
+    @Test
+    @Tag("security")
+    @Requirement("SEC-AVAIL-001")
+    void serialFramesOverTcpKeepTheRateLimit() throws Exception {
+        int port = start(gateway(data).maxRequestsPerSecond(1));
+        try (Peer gateway = new Peer(port)) {
+            exchangeRtu(gateway, "0300000001", "03020000");
+            exchangeRtu(gateway, "0300000001", "8306");
+        }
+        awaitEvent(DiagnosticEvent.Type.RATE_LIMITED);
+    }
+
+    @Test
+    @Tag("security")
+    @Requirement("SEC-AVAIL-001")
+    void serialFramesOverTcpKeepTheLimitOfConcurrentRequests() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        int port = start(gateway(blockingAt(1, entered, release)).maxConcurrentRequests(1));
+        try (Peer first = new Peer(port); Peer second = new Peer(port)) {
+            first.write(rtu(3, "0300010001"));
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            exchangeRtu(second, "0300000001", "8306");
+            release.countDown();
+        }
+        awaitEvent(DiagnosticEvent.Type.OVERLOAD);
+    }
+
+    @Test
+    @Tag("security")
+    @Requirement("SEC-AVAIL-001")
+    void anActiveSerialSessionIsNotTheOneThatIsEvicted() throws Exception {
+        int port = start(gateway(data).maxConnections(2, 2));
+        try (Peer older = new Peer(port)) {
+            exchangeRtu(older, "0300000001", "03020000");
+            try (Peer idle = new Peer(port)) {
+                exchangeRtu(idle, "0300000001", "03020000");
+                exchangeRtu(older, "0300000001", "03020000");
+                try (Peer newcomer = new Peer(port)) {
+                    exchangeRtu(newcomer, "0300000001", "03020000");
+                    exchangeRtu(older, "0300000001", "03020000");
+                    assertThat(idle.socket.getInputStream().read()).isEqualTo(-1);
+                }
+            }
+        }
+    }
+
+    @Test
+    void serialFramesOverTcpUseTheFrameSilenceOfTheBuilder() throws Exception {
+        int port = start(gateway(data).frameSilence(Duration.ofSeconds(2)));
+        try (Peer gateway = new Peer(port)) {
+            byte[] request = rtu(3, "0300000001");
+            gateway.write(java.util.Arrays.copyOfRange(request, 0, 3));
+            Thread.sleep(400);
+            gateway.write(java.util.Arrays.copyOfRange(request, 3, request.length));
+            byte[] expected = rtu(3, "03020000");
+            assertThat(gateway.socket.getInputStream().readNBytes(expected.length)).isEqualTo(expected);
+        }
+    }
+
+    @Test
+    void aBadFrameCountsOnceInTheCommunicationErrorCounter() throws Exception {
+        int port = start(gateway(data));
+        byte[] bad = rtu(3, "0300000001");
+        bad[bad.length - 1] ^= 1;
+        try (Peer first = new Peer(port); Peer open = new Peer(port)) {
+            exchangeRtu(open, "08000c0000", "08000c0000");
+            first.write(bad);
+            Thread.sleep(400);
+            exchangeRtu(first, "08000c0000", "08000c0001");
+            exchangeRtu(open, "08000c0000", "08000c0001");
+            try (Peer later = new Peer(port)) {
+                Thread.sleep(300);
+                exchangeRtu(later, "08000c0000", "08000c0001");
+            }
+        }
+    }
+
+    @Test
+    @Tag("security")
+    @Requirement("SEC-WRITE-001")
+    void function23NeedsTheReadPolicyForTheRangeThatItReads() throws Exception {
+        List<RequestContext> written = new CopyOnWriteArrayList<>();
+        int port = start(open(data)
+                .reads(c -> c.address() >= 100)
+                .writes(c -> written.add(c)));
+        try (Peer peer = new Peer(port)) {
+            // Reads register 0, which the read policy protects, and writes register 100.
+            assertThat(peer.exchange("17000000010064000102" + "0001")).isEqualTo("9701");
+            assertThat(peer.exchange("17006500010064000102" + "0007")).isEqualTo("17020000");
+        }
+        assertThat(written).extracting(RequestContext::address).containsExactly(100);
+    }
+
+    private ModbusDataModel blockingAt(int blocked, CountDownLatch entered, CountDownLatch release) {
+        return new Forwarding(data) {
+            @Override
+            public RegisterValues readHoldingRegisters(RequestContext context, int address, int quantity) {
+                if (address == blocked) {
+                    entered.countDown();
+                    try {
+                        release.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return super.readHoldingRegisters(context, address, quantity);
+            }
+        };
+    }
+
     @Test
     void theLifeOfAServer() throws Exception {
         server = open(data).build();

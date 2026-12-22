@@ -9,13 +9,15 @@ import java.util.Optional;
 /**
  * Who asks for what: the request that a policy decides on, and that the data model serves.
  *
- * <p>For function 23, the address and the quantity are those of the write. For a function without an address, such
- * as 07 or 17, the address is -1 and the quantity is 0.
+ * <p>Function 23 reads one range and writes another. The read policy gets a context with the range that is read.
+ * The write policy and the data model get one with the range that is written. For a function without an address,
+ * such as 07 or 17, the address is -1 and the quantity is 0.
  *
  * @param peer     the IP address of the client, empty on a serial line
  * @param unit     the unit that the request names
  * @param function the function code
- * @param address  the first item that the request changes, or else reads; -1 if the function has none
+ * @param address  the first item that the request changes, or else reads; see above for function 23; -1 if the
+ *                 function has none
  * @param quantity the number of those items, 0 if the function has none
  * @param role     the role in the client certificate, empty without TLS or without a role
  */

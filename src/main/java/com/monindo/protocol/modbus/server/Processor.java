@@ -107,10 +107,11 @@ final class Processor {
         }
         try {
             RequestContext context = context(source, unit, request);
-            if (!permitted(context, request)) {
+            Access access = access(request);
+            if (!permitted(context, request, access)) {
                 events.emit(DiagnosticEvent.Type.REQUEST_DENIED, source.name(),
                         "function " + request.functionCode().value() + " to unit " + unit.value() + " [refused by policy. "
-                                + "The builder method ." + deciding(request) + "(...) decides]");
+                                + "The builder method " + access.decidedBy + " decides]");
                 return refuse(source, pdu, ExceptionCode.ILLEGAL_FUNCTION, broadcast);
             }
             ModbusResponse response = execute(source, context, request);
@@ -149,34 +150,48 @@ final class Processor {
         return new byte[] {(byte) (pdu[0] | 0x80), (byte) code.value()};
     }
 
-    private boolean permitted(RequestContext context, ModbusRequest request) {
+    /** Which policies decide on a request. */
+    private enum Access {
+        READS(".reads(...)"),
+        WRITES(".writes(...)"),
+        READS_AND_WRITES(".reads(...) and .writes(...)"),
+        DIAGNOSTIC_CONTROL(".diagnosticControl(...)");
+
+        private final String decidedBy;
+
+        Access(String decidedBy) {
+            this.decidedBy = decidedBy;
+        }
+    }
+
+    private static Access access(ModbusRequest request) {
         return switch (request) {
-            case ModbusRequest.WriteSingleCoil r -> writes.permits(context);
-            case ModbusRequest.WriteSingleRegister r -> writes.permits(context);
-            case ModbusRequest.WriteMultipleCoils r -> writes.permits(context);
-            case ModbusRequest.WriteMultipleRegisters r -> writes.permits(context);
-            case ModbusRequest.WriteFileRecord r -> writes.permits(context);
-            case ModbusRequest.MaskWriteRegister r -> writes.permits(context);
-            case ModbusRequest.ReadWriteMultipleRegisters r -> reads.permits(context) && writes.permits(context);
-            case ModbusRequest.Diagnostics r -> changesState(r.subFunction())
-                    ? diagnosticControl.permits(context) : reads.permits(context);
-            default -> reads.permits(context);
+            case ModbusRequest.WriteSingleCoil r -> Access.WRITES;
+            case ModbusRequest.WriteSingleRegister r -> Access.WRITES;
+            case ModbusRequest.WriteMultipleCoils r -> Access.WRITES;
+            case ModbusRequest.WriteMultipleRegisters r -> Access.WRITES;
+            case ModbusRequest.WriteFileRecord r -> Access.WRITES;
+            case ModbusRequest.MaskWriteRegister r -> Access.WRITES;
+            case ModbusRequest.ReadWriteMultipleRegisters r -> Access.READS_AND_WRITES;
+            case ModbusRequest.Diagnostics r when changesState(r.subFunction()) -> Access.DIAGNOSTIC_CONTROL;
+            default -> Access.READS;
         };
     }
 
-    /** The builder setting that decides about a request. */
-    private static String deciding(ModbusRequest request) {
-        return switch (request) {
-            case ModbusRequest.WriteSingleCoil r -> "writes";
-            case ModbusRequest.WriteSingleRegister r -> "writes";
-            case ModbusRequest.WriteMultipleCoils r -> "writes";
-            case ModbusRequest.WriteMultipleRegisters r -> "writes";
-            case ModbusRequest.WriteFileRecord r -> "writes";
-            case ModbusRequest.MaskWriteRegister r -> "writes";
-            case ModbusRequest.ReadWriteMultipleRegisters r -> "reads and writes";
-            case ModbusRequest.Diagnostics r when changesState(r.subFunction()) -> "diagnosticControl";
-            default -> "reads";
+    private boolean permitted(RequestContext context, ModbusRequest request, Access access) {
+        return switch (access) {
+            case READS -> reads.permits(context);
+            case WRITES -> writes.permits(context);
+            case READS_AND_WRITES -> reads.permits(readPart(context, request)) && writes.permits(context);
+            case DIAGNOSTIC_CONTROL -> diagnosticControl.permits(context);
         };
+    }
+
+    /** The context of function 23 as the read policy sees it: with the range that is read. */
+    private static RequestContext readPart(RequestContext context, ModbusRequest request) {
+        ModbusRequest.ReadWriteMultipleRegisters r = (ModbusRequest.ReadWriteMultipleRegisters) request;
+        return new RequestContext(context.peer(), context.unit(), context.function(), r.readAddress(),
+                r.readQuantity(), context.role());
     }
 
     private static boolean changesState(int subFunction) {

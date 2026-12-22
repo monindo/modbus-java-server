@@ -10,7 +10,8 @@
 | `tcp(socketAddress, model)` | a chosen port; 0 takes a free one |
 | `serial(channels, mode, settings, unit, model)` | RTU or ASCII slave |
 
-`serialFramesOverTcp(mode)` makes a TCP server speak serial frames, as a gateway does. It needs `units`.
+`serialFramesOverTcp(mode)` makes a TCP server speak serial frames, as a gateway does. It needs `units`. The TCP
+limits and time limits apply to these connections too.
 
 ## Policies
 
@@ -20,6 +21,8 @@
 | `reads` | all | functions that change nothing |
 | `writes` | nothing | 05, 06, 15, 16, 21, 22 and 23 (23 also needs the read policy) |
 | `diagnosticControl` | nothing | restart, listen only, clear counters, ASCII delimiter |
+
+For function 23, `reads` sees the address range that is read, and `writes` sees the range that is written.
 
 ## Checks, in order
 

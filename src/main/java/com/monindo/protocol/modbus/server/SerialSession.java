@@ -17,12 +17,28 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /** A slave on one open channel: it answers the requests for its units and never a broadcast. */
 final class SerialSession {
 
     private static final Duration POLL = Duration.ofMillis(100);
 
+    /** Sends the answer of a request; an empty answer is not sent. */
+    @FunctionalInterface
+    interface Reply {
+        void send(byte[] response) throws IOException;
+    }
+
+    /** What stands between a request and its answer: the limits of a TCP connection, or nothing on a serial line. */
+    @FunctionalInterface
+    interface Admission {
+        Admission NONE = (pdu, handle, reply) -> reply.send(handle.get());
+
+        void exchange(byte[] pdu, Supplier<byte[]> handle, Reply reply) throws IOException;
+    }
+
+    private final Admission admission;
     private final Processor processor;
     private final Set<UnitId> units;
     private final Events events;
@@ -34,10 +50,11 @@ final class SerialSession {
 
     SerialSession(SerialChannel channel, SerialMode mode, SerialSettings settings, Duration silence,
             Duration asciiGap, Set<UnitId> units, Processor processor, Diagnostics diagnostics,
-            Optional<InetAddress> peer, Events events) {
+            Optional<InetAddress> peer, Events events, Admission admission) {
         this.processor = processor;
         this.units = units;
         this.events = events;
+        this.admission = admission;
         this.mode = mode;
         this.diagnostics = diagnostics;
         this.link = new SerialLink(channel, mode, settings, RtuDecoder.Direction.REQUEST, silence, asciiGap, events);
@@ -59,7 +76,7 @@ final class SerialSession {
                 lastFrame = System.nanoTime();
                 serve(frame);
             }
-            long now = events.statistics().serialChecksumErrors();
+            long now = link.checksumErrors();
             diagnostics.communicationErrors(now - errors);
             errors = now;
             if (!idle.isZero() && System.nanoTime() - lastFrame > idle.toNanos()) {
@@ -77,10 +94,13 @@ final class SerialSession {
             return;
         }
         diagnostics.received(broadcast);
-        byte[] response = processor.handle(source, address, frame.pdu().toByteArray(), broadcast);
-        if (response.length > 0) {
-            link.send(address, response);
-        }
+        byte[] pdu = frame.pdu().toByteArray();
+        admission.exchange(pdu, () -> processor.handle(source, address, pdu, broadcast), response -> {
+            // A refusal by a limit has an answer also for a broadcast, which nobody gets.
+            if (response.length > 0 && !broadcast) {
+                link.send(address, response);
+            }
+        });
         if (pendingDelimiter >= 0 && mode == SerialMode.ASCII) {
             // The answer still has the old delimiter.
             link.asciiDelimiter(pendingDelimiter);
