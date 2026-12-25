@@ -33,9 +33,9 @@ final class SerialSession {
     /** What stands between a request and its answer: the limits of a TCP connection, or nothing on a serial line. */
     @FunctionalInterface
     interface Admission {
-        Admission NONE = (pdu, handle, reply) -> reply.send(handle.get());
+        Admission NONE = (unit, pdu, handle, reply) -> reply.send(handle.get());
 
-        void exchange(byte[] pdu, Supplier<byte[]> handle, Reply reply) throws IOException;
+        void exchange(UnitId unit, byte[] pdu, Supplier<byte[]> handle, Reply reply) throws IOException;
     }
 
     private final Admission admission;
@@ -95,7 +95,7 @@ final class SerialSession {
         }
         diagnostics.received(broadcast);
         byte[] pdu = frame.pdu().toByteArray();
-        admission.exchange(pdu, () -> processor.handle(source, address, pdu, broadcast), response -> {
+        admission.exchange(address, pdu, () -> processor.handle(source, address, pdu, broadcast), response -> {
             // A refusal by a limit has an answer also for a broadcast, which nobody gets.
             if (response.length > 0 && !broadcast) {
                 link.send(address, response);

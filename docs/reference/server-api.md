@@ -42,7 +42,7 @@ mode, request policy, data model.
 | `units` | every unit id on TCP |
 | `serialLineFunctions` | with serial frames only |
 | `frameSilence`, `asciiCharacterTimeout`, `reopenDelay` | 50 ms, 1 s, 1 s |
-| `anomalyReports` | off; see [Report a protocol anomaly](report-a-protocol-anomaly.md) |
+| `anomalyReports` | off; see [Report a protocol anomaly](../how-to/report-a-protocol-anomaly.md) |
 
 ## Tolerances
 
@@ -67,3 +67,12 @@ answer "not supported" until you implement them. `InMemoryDataModel` keeps four 
 ## Serial behaviour
 
 A slave answers only its own addresses, never a broadcast, and never a frame with a bad check.
+
+RTU needs 8 data bits: `serial` refuses 7.
+
+One platform thread serves the line, because a serial port can block in native code. It also calls the data model. A TCP
+connection has a virtual thread.
+
+## Statistics
+
+`statistics()` gives the counters of the server, and `statistics().unit(id)` the counters of one unit id.

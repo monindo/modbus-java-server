@@ -3,6 +3,7 @@ package com.monindo.protocol.modbus.server;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.monindo.protocol.modbus.DataBytes;
 import com.monindo.protocol.modbus.DiagnosticEvent;
@@ -10,15 +11,22 @@ import com.monindo.protocol.modbus.UnitId;
 import com.monindo.protocol.modbus.codec.AsciiFramer;
 import com.monindo.protocol.modbus.codec.RtuFramer;
 import com.monindo.protocol.modbus.kb.Requirement;
+import com.monindo.protocol.modbus.serial.Parity;
+import com.monindo.protocol.modbus.serial.SerialChannel;
 import com.monindo.protocol.modbus.serial.SerialMode;
 import com.monindo.protocol.modbus.serial.SerialSettings;
 import com.monindo.protocol.modbus.support.PipeChannel;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -189,6 +197,51 @@ class SerialServerTest {
                 .contains(DiagnosticEvent.Type.DISCONNECTED, DiagnosticEvent.Type.RECONNECTED);
     }
 
+    /** An unchecked exception while the line opens again closes that channel, and the server tries again. */
+    @Test
+    @Tag("security")
+    @Requirement("SEC-AVAIL-001")
+    void anUncheckedFailureOfAnOpenLeavesNoChannelOpen() throws Exception {
+        AtomicInteger opens = new AtomicInteger();
+        AtomicInteger closes = new AtomicInteger();
+        start(ModbusServer.serial(() -> new SerialChannel() {
+            @Override
+            public void open(SerialSettings settings) throws IOException {
+                if (opens.incrementAndGet() == 2) {
+                    throw new IllegalStateException("scripted");
+                }
+                line[0].open(settings);
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length, Duration timeout) throws IOException {
+                return line[0].read(buffer, offset, length, timeout);
+            }
+
+            @Override
+            public void write(byte[] data) throws IOException {
+                line[0].write(data);
+            }
+
+            @Override
+            public void discardInput() {
+                line[0].discardInput();
+            }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
+        }, SerialMode.RTU, SerialSettings.DEFAULT, SLAVE, new Device(data)).reopenDelay(Duration.ofMillis(20)));
+        line[0].fail();
+        for (int i = 0; i < 500 && opens.get() < 3; i++) {
+            Thread.sleep(10);
+        }
+        assertThat(opens).hasValue(3);
+        assertThat(closes).hasValue(2);
+        assertThat(exchange("0300000001")).isEqualTo("03020000");
+    }
+
     @Test
     void settingsAreChecked() {
         assertThatIllegalArgumentException().isThrownBy(() -> ModbusServer.serial(() -> line[0], SerialMode.RTU,
@@ -200,5 +253,67 @@ class SerialServerTest {
         line[0].failOpen = true;
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> start(slave(SerialMode.RTU)))
                 .isInstanceOf(IOException.class);
+    }
+
+    /** A channel can block in native code: no call of it is on a virtual thread, whoever calls the server. */
+    @Test
+    void noCallOfAChannelIsOnAVirtualThread() throws Exception {
+        List<String> calls = new CopyOnWriteArrayList<>();
+        SerialChannel noted = (SerialChannel) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {SerialChannel.class}, (proxy, method, args) -> {
+                    calls.add(method.getName() + (Thread.currentThread().isVirtual() ? " virtual" : ""));
+                    try {
+                        return method.invoke(line[0], args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        server = ModbusServer.serial(() -> noted, SerialMode.RTU, SerialSettings.DEFAULT, SLAVE, new Device(data))
+                .build();
+        CompletableFuture<Void> started = new CompletableFuture<>();
+        Thread.startVirtualThread(() -> {
+            try {
+                server.start();
+                started.complete(null);
+            } catch (IOException e) {
+                started.completeExceptionally(e);
+            }
+        });
+        started.get(10, TimeUnit.SECONDS);
+        assertThat(exchange("0300000001")).isEqualTo("03020000");
+        assertThat(server.statistics().unit(SLAVE).successes()).isEqualTo(1);
+        Thread.startVirtualThread(server::close).join();
+        assertThat(calls).contains("open", "read", "write", "close").noneMatch(call -> call.endsWith("virtual"));
+    }
+
+    /** The caller waits for another thread: each way that the open can fail must reach it. */
+    @Test
+    void theFailureOfTheOpenReachesTheCaller() {
+        List<Throwable> failures = List.of(new IOException("in use"), new IllegalStateException("bug"),
+                new UnsatisfiedLinkError("no native library"));
+        for (Throwable failure : failures) {
+            SerialChannel broken = (SerialChannel) Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[] {SerialChannel.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("open")) {
+                            throw failure;
+                        }
+                        return null;
+                    });
+            try (ModbusServer refused = ModbusServer.serial(() -> broken, SerialMode.RTU, SerialSettings.DEFAULT,
+                    SLAVE, new Device(data)).build()) {
+                Throwable thrown = catchThrowable(refused::start);
+                assertThat(thrown).isInstanceOf(IOException.class);
+                assertThat(failure instanceof IOException ? thrown : thrown.getCause()).isSameAs(failure);
+            }
+        }
+    }
+
+    @Test
+    void rtuNeedsEightDataBits() {
+        SerialSettings seven = new SerialSettings(9600, 7, Parity.EVEN, 1);
+        assertThatIllegalArgumentException().isThrownBy(
+                () -> ModbusServer.serial(() -> line[0], SerialMode.RTU, seven, SLAVE, data))
+                .withMessageContaining("8 data bits");
+        ModbusServer.serial(() -> line[0], SerialMode.ASCII, seven, SLAVE, data);
     }
 }

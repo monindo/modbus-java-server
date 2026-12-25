@@ -35,4 +35,4 @@ names the builder method that decides. Change that setting only if the client mu
 modbus REQUEST_DENIED 10.0.0.9: function 6 to unit 1 [refused by policy. The builder method .writes(...) decides]
 ```
 
-The meaning of each tolerance is in the [server reference](server-reference.md#tolerances).
+The meaning of each tolerance is in the [server reference](../reference/server-api.md#tolerances).

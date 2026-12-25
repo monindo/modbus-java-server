@@ -73,26 +73,26 @@ final class Processor {
      * @return the response PDU, empty if this request gets none
      */
     byte[] handle(Source source, UnitId unit, byte[] pdu, boolean broadcast) {
-        events.request();
+        events.request(unit);
         Diagnostics diagnostics = source.diagnostics();
         ModbusRequest request;
         byte[] trimmed = Padding.trimRequest(pdu);
         boolean padded = trimmed.length < pdu.length;
         if (padded && trailingBytes) {
-            events.tolerated(source.name(), "bytes after the end of the request", ServerTolerance.TRAILING_BYTES);
+            events.tolerated(unit, source.name(), "bytes after the end of the request", ServerTolerance.TRAILING_BYTES);
         }
         try {
             byte[] used = padded && trailingBytes ? trimmed : pdu;
-            request = events.decoding(() -> PduCodec.decodeRequest(used), source.name(), e -> evidence(source,
-                    AnomalyReports.Stage.PDU, unit, null, AnomalyReports.libraryFrames(e),
+            request = events.decoding(() -> PduCodec.decodeRequest(used), unit, source.name(), e -> evidence(
+                    source, AnomalyReports.Stage.PDU, unit, null, AnomalyReports.libraryFrames(e),
                     new AnomalyReports.Frame(true, false, pdu)));
         } catch (DecodeException e) {
             boolean paddingIsTheFault = padded && !trailingBytes && decodes(trimmed);
-            events.anomaly(DiagnosticEvent.Type.MALFORMED_FRAME, source.name(), e.getMessage(),
+            events.anomaly(DiagnosticEvent.Type.MALFORMED_FRAME, unit, source.name(), e.getMessage(),
                     paddingIsTheFault ? ServerTolerance.TRAILING_BYTES : null, () -> evidence(source,
                             AnomalyReports.Stage.PDU, unit, e.reason(), List.of(),
                             new AnomalyReports.Frame(true, false, pdu)));
-            return refuse(source, pdu, e.exceptionCode().orElse(ExceptionCode.ILLEGAL_DATA_VALUE), broadcast);
+            return refuse(source, unit, pdu, e.exceptionCode().orElse(ExceptionCode.ILLEGAL_DATA_VALUE), broadcast);
         }
         if (diagnostics.listenOnly() && !(request instanceof ModbusRequest.Diagnostics d
                 && d.subFunction() == DiagnosticsSubFunction.RESTART_COMMUNICATIONS)) {
@@ -103,32 +103,32 @@ final class Processor {
                 || request instanceof ModbusRequest.EncapsulatedInterface e && e.meiType() != MEI_CANOPEN
                 || !serialFunctions && request.functionCode().definition().map(FunctionCode.Definition::serialOnly)
                         .orElse(false)) {
-            return refuse(source, pdu, ExceptionCode.ILLEGAL_FUNCTION, broadcast);
+            return refuse(source, unit, pdu, ExceptionCode.ILLEGAL_FUNCTION, broadcast);
         }
         try {
             RequestContext context = context(source, unit, request);
             Access access = access(request);
             if (!permitted(context, request, access)) {
-                events.emit(DiagnosticEvent.Type.REQUEST_DENIED, source.name(),
+                events.emit(DiagnosticEvent.Type.REQUEST_DENIED, unit, source.name(),
                         "function " + request.functionCode().value() + " to unit " + unit.value() + " [refused by policy. "
                                 + "The builder method " + access.decidedBy + " decides]");
-                return refuse(source, pdu, ExceptionCode.ILLEGAL_FUNCTION, broadcast);
+                return refuse(source, unit, pdu, ExceptionCode.ILLEGAL_FUNCTION, broadcast);
             }
             ModbusResponse response = execute(source, context, request);
             if (response == null) {
                 return NONE;
             }
-            events.success();
+            events.success(unit);
             diagnostics.handled(0, !broadcast,
                     !(request instanceof ModbusRequest.GetCommEventCounter
                             || request instanceof ModbusRequest.GetCommEventLog));
             return broadcast ? NONE : PduCodec.encode(response);
         } catch (ModbusDataException e) {
-            return refuse(source, pdu, e.exceptionCode(), broadcast);
+            return refuse(source, unit, pdu, e.exceptionCode(), broadcast);
         } catch (RuntimeException e) {
-            events.emit(DiagnosticEvent.Type.MODEL_FAILURE, source.name(),
+            events.emit(DiagnosticEvent.Type.MODEL_FAILURE, unit, source.name(),
                     "function " + request.functionCode().value() + ": " + e.getClass().getName());
-            return refuse(source, pdu, ExceptionCode.SERVER_DEVICE_FAILURE, broadcast);
+            return refuse(source, unit, pdu, ExceptionCode.SERVER_DEVICE_FAILURE, broadcast);
         }
     }
 
@@ -141,8 +141,8 @@ final class Processor {
         }
     }
 
-    private byte[] refuse(Source source, byte[] pdu, ExceptionCode code, boolean broadcast) {
-        events.exception(code.value());
+    private byte[] refuse(Source source, UnitId unit, byte[] pdu, ExceptionCode code, boolean broadcast) {
+        events.exception(unit, code.value());
         source.diagnostics().handled(code.value(), !broadcast, false);
         if (broadcast || pdu.length == 0) {
             return NONE;

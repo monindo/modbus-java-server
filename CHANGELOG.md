@@ -3,6 +3,21 @@
 The changes in each released version of this library, the most recent first. Each version also has a release page on
 GitHub, with how to get the files and how to verify them.
 
+## 0.2.0 - 2026-12-25
+
+- Statistics: `statistics().unit(…)` gives the counters of one unit. The diagnostic events name the unit.
+- Serial line, behaviour: one platform thread runs the line and calls your data model. A port that blocks no longer holds
+  the threads of other work. TCP connections stay on virtual threads.
+- Serial line, behaviour: each failure to open the port in `start()` is an `IOException` with its cause. Before, an
+  unchecked exception could come out.
+- Serial line, behaviour: RTU refuses 7 data bits with an `IllegalArgumentException`. The baud rate starts at 110 bit/s.
+- Security: the server closes a serial channel whose open fails with an unchecked exception, then tries again. Before, the
+  channel stayed open.
+- Tests: Modbus/TCP Security is now tested with two third-party products, simonvetter/modbus 1.6.4 and OpenSSL 3.5.10.
+  The tests include roles, refused certificates and resumed sessions.
+- Documentation: the pages have a new structure and new addresses. There is a new tutorial, and a page about the security
+  of the server.
+
 ## 0.1.3 - 2026-12-22
 
 - Security: for function 23, the read policy now sees the range that is read. Before, a client could read addresses that
@@ -19,7 +34,6 @@ GitHub, with how to get the files and how to verify them.
 - The issue form for protocol anomalies also accepts a probe report of the `modbus` command-line tool.
 - The library is now published in the Maven repository https://maven.monindo.com. Add this repository to your build.
 - The README links to the API documentation and the SBOM, and tells how to verify a file.
-- The README announces a commercial licence, available from February 2027. This release is under AGPL-3.0-only.
 
 ## 0.1.2 - 2026-12-19
 

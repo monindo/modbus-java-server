@@ -1,12 +1,13 @@
 # Compatibility
 
-The third-party clients that modbus-java-server 0.1.0 was tested against, on 2026-12-16.
+The third-party clients that modbus-java-server was tested against, on 2026-12-25, with
+release 0.2.0.
 
 ## Test conditions
 
 - Each third-party library is its official release, without changes. It runs in a container, with a short test
   program that sends the requests below.
-- The server and the containers run on one computer, over Modbus TCP. The server holds four zeroed tables of
+- The server and the containers run on one computer, with Java 25. The server holds four zeroed tables of
   10000 items.
 - For the tests, the server admits every client and allows every write. By default it admits none and allows none.
 - No physical device was used.
@@ -30,13 +31,28 @@ Each client makes these 9 checks:
 | pymodbus | 3.16.3 | Yes | Yes | Yes | Yes | 9 of 9 |
 | libmodbus | 3.2.0 | Yes | Yes | Yes | Yes | 9 of 9 |
 | j2mod | 3.4.0 | Yes | Yes | Yes | Yes | 9 of 9 |
+| simonvetter/modbus | 1.6.4 | Yes | Yes | Yes | Yes | 9 of 9 |
 
-In total: 3 clients, 27 of 27 checks passed. No result is Partial or No, so there are no notes.
+In total: 4 clients, 36 of 36 checks passed. No result is Partial or No, so there are no notes.
+
+## Modbus/TCP Security
+
+The server admits every client that has a certificate of its authority. Only the role `operator` may write.
+
+| Client | What was checked | Result |
+|---|---|---|
+| simonvetter/modbus 1.6.4 | the 9 checks, with the role `operator` | 9 of 9 |
+| simonvetter/modbus 1.6.4 | the role `viewer` reads, and its writes get exception 01 | Yes |
+| simonvetter/modbus 1.6.4 | no certificate, or a certificate of another authority | refused |
+| OpenSSL 3.5.10 | TLS 1.3 with `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384` | served |
+| OpenSSL 3.5.10 | TLS 1.2 with ECDHE, ECDSA or RSA keys, and AES-GCM of 128 or 256 bits | served |
+| OpenSSL 3.5.10 | TLS 1.1, a CBC suite, ChaCha20-Poly1305, RSA key exchange | refused by the server |
+| OpenSSL 3.5.10 | a resumed session, TLS 1.2 and 1.3 | the role still decides |
+| OpenSSL 3.5.10 | a request for a maximum fragment length of 512 bytes | granted |
 
 ## Not tested
 
 - RTU and ASCII with a third-party master.
-- Modbus/TCP Security with a third-party client.
 - Function 05 and functions 07, 08, 11, 12, 17, 20 to 24 and 43 with these clients.
 - Physical devices and serial hardware.
 

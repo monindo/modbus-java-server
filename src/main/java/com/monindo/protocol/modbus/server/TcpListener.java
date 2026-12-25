@@ -231,20 +231,21 @@ final class TcpListener implements AutoCloseable {
                 if (frame.header().protocolId() != Mbap.PROTOCOL_ID) {
                     if (!settings.anyProtocolId()) {
                         Mbap.Frame refused = frame;
-                        events.anomaly(DiagnosticEvent.Type.MALFORMED_FRAME, name,
+                        events.anomaly(DiagnosticEvent.Type.MALFORMED_FRAME, frame.header().unitId(), name,
                                 "protocol id is not 0: request discarded", ServerTolerance.PROTOCOL_ID,
                                 () -> Processor.evidence(source, AnomalyReports.Stage.MBAP, refused.header().unitId(),
                                         null, List.of(), AnomalyReports.received(refused)));
                         continue;
                     }
-                    events.tolerated(name, "protocol id is not 0", ServerTolerance.PROTOCOL_ID);
+                    events.tolerated(frame.header().unitId(), name, "protocol id is not 0",
+                            ServerTolerance.PROTOCOL_ID);
                 }
                 byte[] pdu = frame.pdu().toByteArray();
                 UnitId unit = frame.header().unitId();
                 int transaction = frame.header().transactionId();
-                exchange(session, rate, pdu, () -> {
+                exchange(session, rate, unit, pdu, () -> {
                     if (!settings.units().isEmpty() && !settings.units().contains(unit)) {
-                        events.exception(ExceptionCode.GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND.value());
+                        events.exception(unit, ExceptionCode.GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND.value());
                         return refusal(pdu, ExceptionCode.GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND);
                     }
                     return processor.handle(source, unit, pdu, false);
@@ -257,7 +258,7 @@ final class TcpListener implements AutoCloseable {
             }
         } catch (DecodeException e) {
             // A length that cannot be: the stream is out of step and the session ends.
-            events.anomaly(DiagnosticEvent.Type.MALFORMED_FRAME, name, e.getMessage(), null,
+            events.anomaly(DiagnosticEvent.Type.MALFORMED_FRAME, null, name, e.getMessage(), null,
                     () -> Processor.evidence(source, AnomalyReports.Stage.MBAP, new UnitId(stream.header()[6] & 0xFF),
                             e.reason(), List.of(), new AnomalyReports.Frame(true, true, stream.header())));
             return;
@@ -283,7 +284,7 @@ final class TcpListener implements AutoCloseable {
      * Serves one request of a session within its limits, for both framings: the rate, the number of requests at the
      * same time and the time to write the answer. The session is busy, and was active now.
      */
-    private void exchange(Session session, Rate rate, byte[] pdu, Supplier<byte[]> handle,
+    private void exchange(Session session, Rate rate, UnitId unit, byte[] pdu, Supplier<byte[]> handle,
             SerialSession.Reply reply) throws IOException {
         String name = session.peer.getHostAddress();
         long now = System.nanoTime();
@@ -292,10 +293,12 @@ final class TcpListener implements AutoCloseable {
         try {
             byte[] response;
             if (!rate.allows(now, settings.maxRequestsPerSecond())) {
-                events.emit(DiagnosticEvent.Type.RATE_LIMITED, name, "too many requests per second [refused by a limit. Set it with .maxRequestsPerSecond(...) on the builder]");
+                events.emit(DiagnosticEvent.Type.RATE_LIMITED, unit, name,
+                        "too many requests per second [refused by a limit. Set it with .maxRequestsPerSecond(...) on the builder]");
                 response = refusal(pdu, ExceptionCode.SERVER_DEVICE_BUSY);
             } else if (!working.tryAcquire()) {
-                events.emit(DiagnosticEvent.Type.OVERLOAD, name, "too many requests at the same time [refused by a limit. Set it with .maxConcurrentRequests(...) on the builder]");
+                events.emit(DiagnosticEvent.Type.OVERLOAD, unit, name,
+                        "too many requests at the same time [refused by a limit. Set it with .maxConcurrentRequests(...) on the builder]");
                 response = refusal(pdu, ExceptionCode.SERVER_DEVICE_BUSY);
             } else {
                 try {
@@ -326,7 +329,7 @@ final class TcpListener implements AutoCloseable {
             Rate rate = new Rate();
             new SerialSession(channel, settings.framing(), line, settings.frameSilence(), settings.asciiGap(),
                     settings.units(), processor, diagnostics, Optional.of(session.peer), events,
-                    (pdu, handle, reply) -> exchange(session, rate, pdu, handle, reply))
+                    (unit, pdu, handle, reply) -> exchange(session, rate, unit, pdu, handle, reply))
                     .run(() -> running, settings.idleTimeout());
         }
     }

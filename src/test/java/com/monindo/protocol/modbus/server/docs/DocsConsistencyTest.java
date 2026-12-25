@@ -16,17 +16,17 @@ class DocsConsistencyTest {
             "LICENSE",
             "docs/README.md",
             "internal/README.md",
-            "docs/modbus/dependency-licenses.md",
-            "docs/modbus/accept-a-faulty-client.md",
+            "docs/reference/dependency-licenses.md",
+            "docs/how-to/accept-a-faulty-client.md",
             "internal/modbus/knowledge-base-consumption.md",
             "internal/modbus/requirement-coverage.md",
             "internal/security/SECURITY_REQUIREMENTS.md",
             "internal/security/THREAT_MODEL.md",
             "internal/security/SECURITY_TEST_RESULTS.md",
-            "docs/modbus/server-reference.md",
-            "docs/modbus/serve-data.md",
-            "docs/modbus/secure-with-tls-and-roles.md",
-            "docs/modbus/run-the-simulator.md");
+            "docs/reference/server-api.md",
+            "docs/how-to/serve-data.md",
+            "docs/how-to/secure-with-tls-and-roles.md",
+            "docs/how-to/run-the-simulator.md");
 
     @Test
     void mandatoryDocumentsExistAndAreIndexed() throws IOException {

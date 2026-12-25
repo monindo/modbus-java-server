@@ -19,8 +19,11 @@ import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.locks.LockSupport;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 /**
@@ -75,8 +78,8 @@ import java.util.function.Supplier;
  * </table>
  *
  * <h2 id="threads">Threads</h2>
- * Each TCP connection has its own virtual thread, and a serial line has one. The server calls the data model and
- * the policies on these threads, so several connections can call them at the same time: they must be thread-safe.
+ * Each TCP connection has its own virtual thread. A serial line has one platform thread, because a serial channel can
+ * block in native code. The server calls the data model and the policies on these threads, so several connections can call them at the same time: they must be thread-safe.
  * Keep each call short: a slow call delays the next requests of its connection. The class itself is thread-safe.
  *
  * <h2 id="serial">Serial line</h2>
@@ -100,6 +103,8 @@ public final class ModbusServer implements AutoCloseable {
     private final Builder settings;
     private final Events events;
     private final Processor processor;
+    /** A lock and not a monitor: a virtual thread that waits here must not hold its carrier. */
+    private final ReentrantLock lock = new ReentrantLock();
     private State state = State.NEW;
     private volatile boolean running;
     private TcpListener listener;
@@ -159,7 +164,8 @@ public final class ModbusServer implements AutoCloseable {
      * @param unit     the slave address, 1 to 247; {@link Builder#units(UnitId...)} can replace it with several
      * @param model    the data of the application
      * @return a new builder
-     * @throws IllegalArgumentException if the unit is not a slave address 1 to 247
+     * @throws IllegalArgumentException if the unit is not a slave address 1 to 247, or if the mode is RTU and the
+     *                                  settings have 7 data bits
      */
     public static Builder serial(Supplier<? extends SerialChannel> channels, SerialMode mode,
             SerialSettings settings, UnitId unit, ModbusDataModel model) {
@@ -170,6 +176,10 @@ public final class ModbusServer implements AutoCloseable {
         b.channels = Objects.requireNonNull(channels, "channels");
         b.mode = Objects.requireNonNull(mode, "mode");
         b.line = Objects.requireNonNull(settings, "settings");
+        if (mode == SerialMode.RTU && settings.dataBits() != 8) {
+            throw new IllegalArgumentException("RTU needs 8 data bits, not " + settings.dataBits()
+                    + ": a frame uses all the bits of a byte");
+        }
         b.units.add(unit);
         b.model = Objects.requireNonNull(model, "model");
         return b;
@@ -182,33 +192,36 @@ public final class ModbusServer implements AutoCloseable {
      *                               uses the port
      * @throws IllegalStateException if the server was started or closed before
      */
-    public synchronized void start() throws IOException {
-        if (state != State.NEW) {
-            throw new IllegalStateException("the server is " + state);
-        }
-        if (settings.channels == null) {
-            scheduler = new ScheduledThreadPoolExecutor(1,
-                    Thread.ofPlatform().daemon().name("modbus-server-timer").factory());
-            scheduler.setRemoveOnCancelPolicy(true);
-            try {
-                listener = TcpListener.open(new TcpListener.Settings(settings.address, settings.tls, settings.framing,
-                    settings.connections, settings.maxConnections, settings.maxPerPeer, settings.evictIdle,
-                    settings.idleTimeout, settings.receiveTimeout, settings.writeTimeout, settings.frameSilence,
-                    settings.asciiGap,
-                    settings.maxConcurrentRequests, settings.maxRequestsPerSecond, Set.copyOf(settings.units),
-                    settings.tolerances.contains(ServerTolerance.PROTOCOL_ID)),
-                    processor, events, scheduler);
-            } catch (IOException e) {
-                scheduler.shutdownNow();
-                throw e;
+    public void start() throws IOException {
+        lock.lock();
+        try {
+            if (state != State.NEW) {
+                throw new IllegalStateException("the server is " + state);
             }
-            running = true;
-        } else {
-            SerialChannel channel = openLine();
-            running = true;
-            serialThread = Thread.ofVirtual().name("modbus-server-serial").start(() -> serveLine(channel));
+            if (settings.channels == null) {
+                scheduler = new ScheduledThreadPoolExecutor(1,
+                        Thread.ofPlatform().daemon().name("modbus-server-timer").factory());
+                scheduler.setRemoveOnCancelPolicy(true);
+                try {
+                    listener = TcpListener.open(new TcpListener.Settings(settings.address, settings.tls, settings.framing,
+                        settings.connections, settings.maxConnections, settings.maxPerPeer, settings.evictIdle,
+                        settings.idleTimeout, settings.receiveTimeout, settings.writeTimeout, settings.frameSilence,
+                        settings.asciiGap,
+                        settings.maxConcurrentRequests, settings.maxRequestsPerSecond, Set.copyOf(settings.units),
+                        settings.tolerances.contains(ServerTolerance.PROTOCOL_ID)),
+                        processor, events, scheduler);
+                } catch (IOException e) {
+                    scheduler.shutdownNow();
+                    throw e;
+                }
+                running = true;
+            } else {
+                startLine();
+            }
+            state = State.RUNNING;
+        } finally {
+            lock.unlock();
         }
-        state = State.RUNNING;
     }
 
     /**
@@ -217,11 +230,16 @@ public final class ModbusServer implements AutoCloseable {
      * @return the port that the server listens on
      * @throws IllegalStateException if the server does not run, or serves a serial line
      */
-    public synchronized int port() {
-        if (state != State.RUNNING || listener == null) {
-            throw new IllegalStateException("no TCP port");
+    public int port() {
+        lock.lock();
+        try {
+            if (state != State.RUNNING || listener == null) {
+                throw new IllegalStateException("no TCP port");
+            }
+            return listener.port();
+        } finally {
+            lock.unlock();
         }
-        return listener.port();
     }
 
     /**
@@ -229,12 +247,18 @@ public final class ModbusServer implements AutoCloseable {
      *
      * @return the number, 0 before {@link #start()} and for a serial line
      */
-    public synchronized int connections() {
-        return listener == null ? 0 : listener.connections();
+    public int connections() {
+        lock.lock();
+        try {
+            return listener == null ? 0 : listener.connections();
+        } finally {
+            lock.unlock();
+        }
     }
 
     /**
-     * Gives the counters of this server: requests, answers, exception codes and events.
+     * Gives the counters of this server: requests, answers, exception codes and events, for all units
+     * and for each one.
      *
      * @return a copy of the counters now
      */
@@ -242,11 +266,60 @@ public final class ModbusServer implements AutoCloseable {
         return events.statistics();
     }
 
+    /**
+     * Opens the line on its own thread and waits for the result. A channel can block in native code, and the caller can
+     * be a virtual thread.
+     */
+    private void startLine() throws IOException {
+        CompletableFuture<Void> opened = new CompletableFuture<>();
+        running = true;
+        serialThread = Thread.ofPlatform().daemon().name("modbus-server-serial").start(() -> {
+            SerialChannel channel;
+            try {
+                channel = openLine();
+            } catch (Throwable e) {
+                // Also an Error, such as a native library that does not load: the caller waits for the result.
+                opened.completeExceptionally(e);
+                return;
+            }
+            opened.complete(null);
+            serveLine(channel);
+        });
+        try {
+            opened.get();
+        } catch (InterruptedException e) {
+            running = false;
+            serialThread.interrupt();
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted", e);
+        } catch (ExecutionException e) {
+            running = false;
+            serialThread = null;
+            if (e.getCause() instanceof IOException refused) {
+                throw refused;
+            }
+            throw new IOException("the line did not open", e.getCause());
+        }
+    }
+
+    /** Ends a read that waits. A virtual thread hands this to a platform thread, because the close can block. */
+    private void closeLine() throws InterruptedException {
+        SerialChannel channel = serialChannel;
+        if (channel == null) {
+            return;
+        }
+        if (Thread.currentThread().isVirtual()) {
+            Thread.ofPlatform().daemon().name("modbus-server-serial-close").start(() -> closeQuietly(channel)).join();
+        } else {
+            closeQuietly(channel);
+        }
+    }
+
     private SerialChannel openLine() throws IOException {
         SerialChannel channel = settings.channels.get();
         try {
             channel.open(settings.line);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             closeQuietly(channel);
             throw e;
         }
@@ -287,28 +360,33 @@ public final class ModbusServer implements AutoCloseable {
      * Closes the port or the line and all connections. The server cannot start again. A second call does nothing.
      */
     @Override
-    public synchronized void close() {
-        if (state == State.CLOSED) {
-            return;
-        }
-        state = State.CLOSED;
-        running = false;
-        if (listener != null) {
-            listener.close();
-        }
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-        }
-        if (serialThread != null) {
-            closeQuietly(serialChannel);
-            serialThread.interrupt();
-            try {
-                serialThread.join(Duration.ofSeconds(2));
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+    public void close() {
+        lock.lock();
+        try {
+            if (state == State.CLOSED) {
+                return;
             }
+            state = State.CLOSED;
+            running = false;
+            if (listener != null) {
+                listener.close();
+            }
+            if (scheduler != null) {
+                scheduler.shutdownNow();
+            }
+            if (serialThread != null) {
+                serialThread.interrupt();
+                try {
+                    closeLine();
+                    serialThread.join(Duration.ofSeconds(2));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            events.close();
+        } finally {
+            lock.unlock();
         }
-        events.close();
     }
 
     private static void closeQuietly(SerialChannel channel) {
