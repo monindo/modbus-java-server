@@ -29,6 +29,9 @@ For function 23, `reads` sees the address range that is read, and `writes` sees 
 Connection policy and limits, TLS, header, rate, unit id, concurrent requests, request format and values, listen-only
 mode, request policy, data model.
 
+A serial line function that the server does not serve gets exception 01, also when its data is wrong. The same applies
+to a diagnostics sub-function that the server does not have.
+
 ## Settings
 
 | Builder method | Default |
@@ -67,6 +70,12 @@ answer "not supported" until you implement them. `InMemoryDataModel` keeps four 
 ## Serial behaviour
 
 A slave answers only its own addresses, never a broadcast, and never a frame with a bad check.
+
+Other slaves can share the line. The server does not use their requests and their responses as requests. It counts them
+as messages on the bus only.
+
+In listen-only mode, the server sends nothing, also no exception response. A restart request that `diagnosticControl`
+permits ends this mode.
 
 RTU needs 8 data bits: `serial` refuses 7.
 

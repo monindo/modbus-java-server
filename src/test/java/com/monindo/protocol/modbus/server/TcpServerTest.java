@@ -143,6 +143,11 @@ class TcpServerTest {
             assertThat(peer.exchange("41")).isEqualTo("c101");
             assertThat(peer.exchange("2b0d00")).isEqualTo("ab01");
             assertThat(peer.exchange("07")).isEqualTo("8701");
+            // A function that the server does not have gets exception 01, whatever its data is.
+            assertThat(peer.exchange("0700")).isEqualTo("8701");
+            assertThat(peer.exchange("08")).isEqualTo("8801");
+            assertThat(peer.exchange("0800010001")).isEqualTo("8801");
+            assertThat(peer.exchange("11ff")).isEqualTo("9101");
             assertThat(peer.exchange("0300000000")).isEqualTo("8303");
             assertThat(peer.exchange("030000007e")).isEqualTo("8303");
             assertThat(peer.exchange("0303")).isEqualTo("8303");
@@ -164,6 +169,22 @@ class TcpServerTest {
             assertThat(peer.receive()).isEqualTo("closed");
         }
         awaitEvent(DiagnosticEvent.Type.MALFORMED_FRAME);
+    }
+
+    @Test
+    @Requirement({"REQ-PDU-006", "REQ-PDU-007"})
+    void theFunctionIsCheckedBeforeItsData() throws Exception {
+        int port = start(open(data).serialLineFunctions(true));
+        try (Peer peer = new Peer(port)) {
+            // A sub-function that the server does not have, with a wrong length and with a wrong value.
+            assertThat(peer.exchange("08001501")).isEqualTo("8801");
+            assertThat(peer.exchange("0800150001")).isEqualTo("8801");
+            // A sub-function that the server has.
+            assertThat(peer.exchange("08000b01")).isEqualTo("8803");
+            assertThat(peer.exchange("08000b0001")).isEqualTo("8803");
+            assertThat(peer.exchange("08")).isEqualTo("8803");
+            assertThat(peer.exchange("0700")).isEqualTo("8703");
+        }
     }
 
     /** A model that answers with what the test needs. */

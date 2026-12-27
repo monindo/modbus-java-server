@@ -7,6 +7,8 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.monindo.protocol.modbus.DataBytes;
 import com.monindo.protocol.modbus.DiagnosticEvent;
+import com.monindo.protocol.modbus.ExceptionCode;
+import com.monindo.protocol.modbus.RegisterValues;
 import com.monindo.protocol.modbus.UnitId;
 import com.monindo.protocol.modbus.codec.AsciiFramer;
 import com.monindo.protocol.modbus.codec.RtuFramer;
@@ -73,6 +75,11 @@ class SerialServerTest {
         @Override
         public DataBytes serverId(RequestContext context) {
             return DataBytes.of((byte) 1, (byte) 0xFF);
+        }
+
+        @Override
+        public RegisterValues readFifoQueue(RequestContext context, int address) {
+            throw new ModbusDataException(new ExceptionCode(address));
         }
     }
 
@@ -141,7 +148,9 @@ class SerialServerTest {
         assertThat(exchange("08000c0000")).isEqualTo("08000c0000");
         assertThat(exchange("08000a0000")).isEqualTo("08000a0000");
         assertThat(exchange("08000b0000")).isEqualTo("08000b0001");
-        assertThat(exchange("0800150000")).startsWith("88");
+        // A sub-function that the device does not have gets exception 01, whatever its data is.
+        assertThat(exchange("0800150000")).isEqualTo("8801");
+        assertThat(exchange("0800150001")).isEqualTo("8801");
         assertThat(exchange("08000b0001")).isEqualTo("8803");
         assertThat(exchange("0800010001")).isEqualTo("8803");
         assertThat(exchange("080003" + "4101")).isEqualTo("8803");
@@ -166,6 +175,59 @@ class SerialServerTest {
         assertThat(exchange("080001ff00")).isEqualTo("none");
         assertThat(exchange("0300010001")).isEqualTo("03020000");
         assertThat(exchange("0800010000")).isEqualTo("0800010000");
+    }
+
+    @Test
+    @Requirement("REQ-DIAG-008")
+    void theEventLogTellsWhichExceptionWasSent() throws Exception {
+        start(slave(SerialMode.RTU));
+        // The model answers the exception code that is the address of the request: 2, 4, 6 and 7.
+        for (int code : new int[] {2, 4, 6, 7}) {
+            assertThat(exchange("18000" + code)).isEqualTo("980" + code);
+        }
+        // The most recent event is first: this request, then a send event and a receive event for each exception.
+        assertThat(exchange("0c"))
+                .startsWith("0c0f" + "0000" + "0000" + "0005" + "80" + "4880" + "4480" + "4280" + "4180");
+    }
+
+    @Test
+    @Requirement({"REQ-DIAG-004", "REQ-DIAG-005"})
+    void aDeviceInListenOnlyModeSendsNothing() throws Exception {
+        start(slave(SerialMode.RTU).diagnosticControl(RequestPolicy.allowAll()));
+        assertThat(exchange("0800040000")).isEqualTo("none");
+        // Requests that get an exception response in normal mode: a wrong quantity, a wrong length, a write that the
+        // policy refuses, an unknown function and a restart with a wrong value.
+        for (String refused : List.of("0300000000", "03000000", "0600010007", "410102", "0800010001", "08")) {
+            assertThat(exchange(refused)).as(refused).isEqualTo("none");
+        }
+        assertThat(exchange("080001ff00")).isEqualTo("none");
+        assertThat(exchange("0300000000")).isEqualTo("8303");
+    }
+
+    @Test
+    @Requirement("REQ-SER-005")
+    @Tag("security")
+    void theResponsesOfOtherSlavesAreNotRequests() throws Exception {
+        start(slave(SerialMode.RTU).writes(RequestPolicy.allowAll()).diagnosticControl(RequestPolicy.allowAll()));
+        // The master reads slave 6, whose registers hold a write to this slave. Then it asks this slave at once.
+        byte[] hidden = RtuFramer.encode(SLAVE, HexFormat.of().parseHex("0600010007"));
+        send(6, "0300000004");
+        line[1].write(RtuFramer.encode(new UnitId(6), join(HexFormat.of().parseHex("0308"), hidden)));
+        assertThat(exchange("0300010001")).isEqualTo("03020000");
+        // An exception response of slave 6, and the next request without a silence.
+        send(6, "03ffff0002");
+        send(6, "8302");
+        assertThat(exchange("0300010001")).isEqualTo("03020000");
+        assertThat(server.statistics().serialChecksumErrors()).isZero();
+        // The bus message count has the requests and the responses of slave 6.
+        assertThat(exchange("08000b0000")).isEqualTo("08000b0007");
+        assertThat(exchange("08000c0000")).isEqualTo("08000c0000");
+    }
+
+    private static byte[] join(byte[] first, byte[] second) {
+        byte[] all = Arrays.copyOf(first, first.length + second.length);
+        System.arraycopy(second, 0, all, first.length, second.length);
+        return all;
     }
 
     @Test

@@ -3,6 +3,25 @@
 The changes in each released version of this library, the most recent first. Each version also has a release page on
 GitHub, with how to get the files and how to verify them.
 
+## 0.2.1 - 2026-12-27
+
+- Security: on an RTU line with several slaves, the server no longer reads the response of another slave as a request.
+  Before, it could then do a command that was only data in that response, if your policies permitted the command.
+- Correction: on such a line, the server no longer loses a request that follows the exception response of another slave
+  without a silence.
+- Serial line counters, behaviour: the responses of other slaves count as bus messages. Before, each one counted as a
+  checksum error.
+- Listen-only mode, correction: the server sends nothing. Before, it sent an exception response to a request that it
+  refused.
+- Exceptions, behaviour: a serial line function that the server does not serve gets exception 01, also when its data is
+  wrong. Before, wrong data could give exception 03.
+- Exceptions, behaviour: the same applies to a sub-function of function 08 that the server does not have.
+- Event log, correction: the send event of function 12 now shows exception 07.
+- Documentation: the reference page of the server describes the shared line, the listen-only mode and exception 01.
+- Documentation: the compatibility page now gives the correct Java version of the tests, Java 21.
+- Documentation: the issue form for protocol anomalies takes the anomaly report only. Send a report of `modbus probe` by
+  e-mail: it holds the address and the values of a device.
+
 ## 0.2.0 - 2026-12-25
 
 - Statistics: `statistics().unit(…)` gives the counters of one unit. The diagnostic events name the unit.

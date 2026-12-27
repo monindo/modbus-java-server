@@ -57,7 +57,9 @@ import java.util.function.Supplier;
  * <h2 id="checks">Checks</h2>
  * The server checks each request in this order, and stops at the first refusal: the connection policy and limits,
  * TLS, the header, the rate, the unit, the number of requests at the same time, the format and the values of the
- * request, the listen only mode, the request policy, and last the data model.
+ * request, the listen only mode, the request policy, and last the data model. A serial line function that the
+ * server does not serve gets exception 01, also when its data is wrong. The same applies to a diagnostics
+ * sub-function that the server does not have.
  *
  * <table class="striped">
  *   <caption>Policies</caption>
@@ -84,8 +86,11 @@ import java.util.function.Supplier;
  *
  * <h2 id="serial">Serial line</h2>
  * A slave answers only its own addresses. It does a broadcast request that the policies permit, but never answers
- * it. It never answers a frame with a bad check. On a serial line, the server also serves functions 07, 08, 11, 12
- * and 17 by default: see {@link Builder#serialLineFunctions(boolean)}.
+ * it. It never answers a frame with a bad check. Other slaves can share the line: the server does not use their
+ * requests and their responses as requests, and counts them only as messages on the bus. In the listen only mode,
+ * the server sends nothing, also no exception response, until a restart request that the policy permits. On a
+ * serial line, the server also serves functions 07, 08, 11, 12 and 17 by default: see
+ * {@link Builder#serialLineFunctions(boolean)}.
  *
  * @spec https://www.modbus.org/file/secure/modbusprotocolspecification.pdf
  *       MODBUS Application Protocol Specification V1.1b3

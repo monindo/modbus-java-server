@@ -75,6 +75,8 @@ final class Processor {
     byte[] handle(Source source, UnitId unit, byte[] pdu, boolean broadcast) {
         events.request(unit);
         Diagnostics diagnostics = source.diagnostics();
+        // A device in listen-only mode sends nothing, also no exception response.
+        boolean silent = broadcast || diagnostics.listenOnly();
         ModbusRequest request;
         byte[] trimmed = Padding.trimRequest(pdu);
         boolean padded = trimmed.length < pdu.length;
@@ -92,7 +94,8 @@ final class Processor {
                     paddingIsTheFault ? ServerTolerance.TRAILING_BYTES : null, () -> evidence(source,
                             AnomalyReports.Stage.PDU, unit, e.reason(), List.of(),
                             new AnomalyReports.Frame(true, false, pdu)));
-            return refuse(source, unit, pdu, e.exceptionCode().orElse(ExceptionCode.ILLEGAL_DATA_VALUE), broadcast);
+            return refuse(source, unit, pdu, notServed(pdu) ? ExceptionCode.ILLEGAL_FUNCTION
+                    : e.exceptionCode().orElse(ExceptionCode.ILLEGAL_DATA_VALUE), silent);
         }
         if (diagnostics.listenOnly() && !(request instanceof ModbusRequest.Diagnostics d
                 && d.subFunction() == DiagnosticsSubFunction.RESTART_COMMUNICATIONS)) {
@@ -101,9 +104,8 @@ final class Processor {
         }
         if (request instanceof ModbusRequest.Raw
                 || request instanceof ModbusRequest.EncapsulatedInterface e && e.meiType() != MEI_CANOPEN
-                || !serialFunctions && request.functionCode().definition().map(FunctionCode.Definition::serialOnly)
-                        .orElse(false)) {
-            return refuse(source, unit, pdu, ExceptionCode.ILLEGAL_FUNCTION, broadcast);
+                || !serialFunctions && serialOnly(request.functionCode())) {
+            return refuse(source, unit, pdu, ExceptionCode.ILLEGAL_FUNCTION, silent);
         }
         try {
             RequestContext context = context(source, unit, request);
@@ -112,7 +114,7 @@ final class Processor {
                 events.emit(DiagnosticEvent.Type.REQUEST_DENIED, unit, source.name(),
                         "function " + request.functionCode().value() + " to unit " + unit.value() + " [refused by policy. "
                                 + "The builder method " + access.decidedBy + " decides]");
-                return refuse(source, unit, pdu, ExceptionCode.ILLEGAL_FUNCTION, broadcast);
+                return refuse(source, unit, pdu, ExceptionCode.ILLEGAL_FUNCTION, silent);
             }
             ModbusResponse response = execute(source, context, request);
             if (response == null) {
@@ -124,12 +126,40 @@ final class Processor {
                             || request instanceof ModbusRequest.GetCommEventLog));
             return broadcast ? NONE : PduCodec.encode(response);
         } catch (ModbusDataException e) {
-            return refuse(source, unit, pdu, e.exceptionCode(), broadcast);
+            return refuse(source, unit, pdu, e.exceptionCode(), silent);
         } catch (RuntimeException e) {
             events.emit(DiagnosticEvent.Type.MODEL_FAILURE, unit, source.name(),
                     "function " + request.functionCode().value() + ": " + e.getClass().getName());
-            return refuse(source, unit, pdu, ExceptionCode.SERVER_DEVICE_FAILURE, broadcast);
+            return refuse(source, unit, pdu, ExceptionCode.SERVER_DEVICE_FAILURE, silent);
         }
+    }
+
+    /**
+     * Tells if the server does not have the function of a request that does not decode. The function code is checked
+     * before the data: such a request gets exception 01, not the exception code of its data.
+     */
+    private boolean notServed(byte[] pdu) {
+        int function = pdu.length == 0 ? 0 : pdu[0] & 0xFF;
+        if (function < 1 || function > 127) {
+            return false;
+        }
+        if (serialOnly(new FunctionCode(function))) {
+            return !serialFunctions || function == FunctionCode.DIAGNOSTICS.value() && pdu.length >= 3
+                    && !diagnosticsServed((pdu[1] & 0xFF) << 8 | pdu[2] & 0xFF);
+        }
+        return false;
+    }
+
+    private static boolean serialOnly(FunctionCode function) {
+        return function.definition().map(FunctionCode.Definition::serialOnly).orElse(false);
+    }
+
+    /** The sub-functions of function 08 that the server has. */
+    private static boolean diagnosticsServed(int subFunction) {
+        return subFunction <= DiagnosticsSubFunction.FORCE_LISTEN_ONLY
+                || subFunction >= DiagnosticsSubFunction.CLEAR_COUNTERS
+                && subFunction <= DiagnosticsSubFunction.BUS_CHARACTER_OVERRUN_COUNT
+                || subFunction == DiagnosticsSubFunction.CLEAR_OVERRUN_COUNTER;
     }
 
     private static boolean decodes(byte[] pdu) {
@@ -141,10 +171,15 @@ final class Processor {
         }
     }
 
-    private byte[] refuse(Source source, UnitId unit, byte[] pdu, ExceptionCode code, boolean broadcast) {
+    /**
+     * Refuses a request.
+     *
+     * @param silent no response goes to the line: the request is a broadcast, or the device is in listen-only mode
+     */
+    private byte[] refuse(Source source, UnitId unit, byte[] pdu, ExceptionCode code, boolean silent) {
         events.exception(unit, code.value());
-        source.diagnostics().handled(code.value(), !broadcast, false);
-        if (broadcast || pdu.length == 0) {
+        source.diagnostics().handled(code.value(), !silent, false);
+        if (silent || pdu.length == 0) {
             return NONE;
         }
         return new byte[] {(byte) (pdu[0] | 0x80), (byte) code.value()};
@@ -295,6 +330,10 @@ final class Processor {
         if (sub == DiagnosticsSubFunction.RETURN_QUERY_DATA) {
             return echo;
         }
+        if (!diagnosticsServed(sub)) {
+            // The sub-function is checked before its data.
+            throw new ModbusDataException(ExceptionCode.ILLEGAL_FUNCTION);
+        }
         int value = data.get(0) << 8 | data.get(1);
         if (sub == DiagnosticsSubFunction.RESTART_COMMUNICATIONS) {
             requireData(value == 0 || value == 0xFF00);
@@ -323,13 +362,9 @@ final class Processor {
         if (sub == DiagnosticsSubFunction.CLEAR_OVERRUN_COUNTER) {
             return echo;
         }
-        if (sub == DiagnosticsSubFunction.RETURN_DIAGNOSTIC_REGISTER
-                || sub >= DiagnosticsSubFunction.BUS_MESSAGE_COUNT
-                && sub <= DiagnosticsSubFunction.BUS_CHARACTER_OVERRUN_COUNT) {
-            int counter = diagnostics.counter(sub);
-            return new ModbusResponse.Diagnostics(sub, DataBytes.of((byte) (counter >>> 8), (byte) counter));
-        }
-        throw new ModbusDataException(ExceptionCode.ILLEGAL_FUNCTION);
+        // The diagnostic register and the counters.
+        int counter = diagnostics.counter(sub);
+        return new ModbusResponse.Diagnostics(sub, DataBytes.of((byte) (counter >>> 8), (byte) counter));
     }
 
     private static void requireData(boolean valid) {

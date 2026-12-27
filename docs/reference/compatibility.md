@@ -1,13 +1,13 @@
 # Compatibility
 
-The third-party clients that modbus-java-server was tested against, on 2026-12-25, with
-release 0.2.0.
+The third-party clients that modbus-java-server was tested against, on 2026-12-27, with
+release 0.2.1.
 
 ## Test conditions
 
 - Each third-party library is its official release, without changes. It runs in a container, with a short test
   program that sends the requests below.
-- The server and the containers run on one computer, with Java 25. The server holds four zeroed tables of
+- The server and the containers run on one computer, with Java 21. The server holds four zeroed tables of
   10000 items.
 - For the tests, the server admits every client and allows every write. By default it admits none and allows none.
 - No physical device was used.

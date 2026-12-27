@@ -27,6 +27,11 @@ final class Diagnostics {
         busMessages = next(busMessages);
     }
 
+    /** Messages for other devices passed on the line. */
+    synchronized void busMessages(long count) {
+        busMessages = (int) (busMessages + count) & 0xFFFF;
+    }
+
     synchronized void communicationErrors(long count) {
         for (long i = 0; i < Math.min(count, LOG_MAX); i++) {
             log(0x80 | 0x02 | (listenOnly ? 0x20 : 0));
@@ -64,6 +69,8 @@ final class Diagnostics {
             event |= 0x02;
         } else if (exception == 5 || exception == 6) {
             event |= 0x04;
+        } else if (exception == 7) {
+            event |= 0x08;
         }
         log(event);
     }

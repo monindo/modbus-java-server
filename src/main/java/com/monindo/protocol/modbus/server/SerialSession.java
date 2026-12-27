@@ -3,7 +3,6 @@ package com.monindo.protocol.modbus.server;
 import com.monindo.protocol.modbus.DiagnosticEvent;
 import com.monindo.protocol.modbus.UnitId;
 import com.monindo.protocol.modbus.codec.AsciiDecoder;
-import com.monindo.protocol.modbus.codec.RtuDecoder;
 import com.monindo.protocol.modbus.codec.SerialFrame;
 import com.monindo.protocol.modbus.serial.SerialChannel;
 import com.monindo.protocol.modbus.serial.SerialMode;
@@ -19,7 +18,10 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
-/** A slave on one open channel: it answers the requests for its units and never a broadcast. */
+/**
+ * A slave on one open channel: it answers the requests for its units and never a broadcast. Other slaves can share the
+ * line: their requests and their responses pass, and the session counts them only.
+ */
 final class SerialSession {
 
     private static final Duration POLL = Duration.ofMillis(100);
@@ -57,7 +59,7 @@ final class SerialSession {
         this.admission = admission;
         this.mode = mode;
         this.diagnostics = diagnostics;
-        this.link = new SerialLink(channel, mode, settings, RtuDecoder.Direction.REQUEST, silence, asciiGap, events);
+        this.link = new SerialLink(channel, mode, settings, units, silence, asciiGap, events);
         this.source = new Processor.Source(peer, peer.map(InetAddress::getHostAddress).orElse("serial"),
                 Optional.empty(), diagnostics, delimiter -> pendingDelimiter = AsciiDecoder.requireDelimiter(delimiter),
                 mode.name().toLowerCase(Locale.ROOT));
@@ -71,6 +73,7 @@ final class SerialSession {
     void run(BooleanSupplier running, Duration idle) throws IOException {
         long lastFrame = System.nanoTime();
         long errors = 0;
+        long passed = 0;
         while (running.getAsBoolean()) {
             for (SerialFrame frame : link.poll(POLL)) {
                 lastFrame = System.nanoTime();
@@ -79,6 +82,10 @@ final class SerialSession {
             long now = link.checksumErrors();
             diagnostics.communicationErrors(now - errors);
             errors = now;
+            // The responses of the other slaves of the line are messages on the bus too.
+            long others = link.passedResponses();
+            diagnostics.busMessages(others - passed);
+            passed = others;
             if (!idle.isZero() && System.nanoTime() - lastFrame > idle.toNanos()) {
                 events.emit(DiagnosticEvent.Type.CONNECTION_REJECTED, source.name(), "idle connection closed");
                 return;
