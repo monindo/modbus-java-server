@@ -3,6 +3,12 @@
 The changes in each released version of this library, the most recent first. Each version also has a release page on
 GitHub, with how to get the files and how to verify them.
 
+## 0.2.2 - 2026-12-30
+
+- The code of the library did not change since 0.2.1.
+- The library now brings modbus-common 0.2.2. Its change has an effect on a client, not on a server. Its
+  [release notes](https://github.com/monindo/modbus-java-common/releases/tag/v0.2.2) give the changes.
+
 ## 0.2.1 - 2026-12-27
 
 - Security: on an RTU line with several slaves, the server no longer reads the response of another slave as a request.

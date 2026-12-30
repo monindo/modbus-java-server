@@ -1,7 +1,7 @@
 # Compatibility
 
-The third-party clients that modbus-java-server was tested against, on 2026-12-27, with
-release 0.2.1.
+The third-party clients that modbus-java-server was tested against, on 2026-12-30, with
+release 0.2.2.
 
 ## Test conditions
 
